@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Phone number",
+        "description": "Enter the phone number bound to the online hall. An SMS code will be sent.",
+        "data": { "phone": "Phone number" }
+      },
+      "code": {
+        "title": "SMS code",
+        "description": "Enter the code you just received.",
+        "data": { "code": "Code" }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate",
+        "description": "The session expired. Enter a new SMS code.",
+        "data": { "code": "Code" }
+      }
+    },
+    "error": {
+      "invalid_phone": "Enter an 11-digit phone number",
+      "cannot_send_code": "Failed to send code, try again later",
+      "invalid_code": "Invalid or expired code"
+    },
+    "abort": {
+      "already_configured": "This phone number is already configured",
+      "reauth_successful": "Re-authentication successful"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Update interval",
+        "data": { "scan_interval": "Hours between updates" }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "balance": { "name": "Account balance" },
+      "arrears": { "name": "Arrears" },
+      "usage": { "name": "Current usage" },
+      "bill_amount": { "name": "Current bill" },
+      "read_date": { "name": "Meter read date" },
+      "last_payment": { "name": "Last payment" },
+      "status": { "name": "Account status" }
+    }
+  }
+}
