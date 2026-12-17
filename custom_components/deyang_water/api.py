@@ -134,7 +134,12 @@ class DeyangWaterApi:
         return data if isinstance(data, dict) else {}
 
     async def async_get_home_bills(
-        self, customer_code: str, company_id: Any, begin: str, end: str
+        self,
+        customer_code: str,
+        company_id: Any,
+        begin: str,
+        end: str,
+        meter_code: str | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "CustomerCode": customer_code,
@@ -143,6 +148,8 @@ class DeyangWaterApi:
         }
         if company_id not in (None, ""):
             params["CompanyId"] = company_id
+        if meter_code:
+            params["MeterCode"] = meter_code
         data = await self._request("GET", ENDPOINT_HOME_BILLS, params=params)
         return data if isinstance(data, dict) else {}
 
@@ -163,8 +170,30 @@ class DeyangWaterApi:
             "GET", ENDPOINT_ARREARS, params={"CustomerCode": customer_code}
         )
 
+    @staticmethod
+    def _meter_codes(bills: dict[str, Any]) -> list[str]:
+        """Extract all meter codes from a home-bills response."""
+        raw = bills.get("MeterCodeList") or []
+        if not isinstance(raw, list):
+            return []
+        codes: list[str] = []
+        for entry in raw:
+            if isinstance(entry, dict):
+                code = entry.get("MeterCode") or entry.get("Code") or entry.get("Value")
+            else:
+                code = entry
+            code = str(code).strip() if code is not None else ""
+            if code and code not in codes:
+                codes.append(code)
+        return codes
+
     async def async_fetch_all(self, months: int = 13) -> list[dict[str, Any]]:
-        """Fetch data for every bound account in one pass."""
+        """Fetch data for every bound account, one device per water meter.
+
+        A single account (CustomerCode) can hold several water meters
+        (MeterCode). Account-level data (detail/arrears/payments) is shared,
+        while billing data is fetched separately for each meter.
+        """
         end = datetime.now()
         start = end - timedelta(days=30 * months)
         begin_date = f"{start.month}/{start.day}/{start.year}"
@@ -178,16 +207,11 @@ class DeyangWaterApi:
             if not customer_code:
                 continue
             company_id = account.get("CompanyId")
-            item: dict[str, Any] = {"account": account}
 
+            # Account-level data, shared across all meters of this account.
+            shared: dict[str, Any] = {}
             for name, call in (
                 ("detail", lambda: self.async_get_account_detail(customer_code)),
-                (
-                    "home_bills",
-                    lambda: self.async_get_home_bills(
-                        customer_code, company_id, begin_date, end_date
-                    ),
-                ),
                 ("arrears", lambda: self.async_get_arrears(customer_code)),
                 (
                     "payments",
@@ -197,13 +221,49 @@ class DeyangWaterApi:
                 ),
             ):
                 try:
-                    item[name] = await call()
+                    shared[name] = await call()
                 except DeyangWaterAuthError:
                     raise
                 except DeyangWaterError as exc:
                     _LOGGER.debug("跳过 %s (%s): %s", name, customer_code, exc)
-                    item[name] = None
+                    shared[name] = None
 
-            results.append(item)
+            # First call (no MeterCode) reveals the list of meters on the account.
+            try:
+                default_bills = await self.async_get_home_bills(
+                    customer_code, company_id, begin_date, end_date
+                )
+            except DeyangWaterAuthError:
+                raise
+            except DeyangWaterError as exc:
+                _LOGGER.debug("跳过 home_bills (%s): %s", customer_code, exc)
+                default_bills = {}
+
+            meter_codes = self._meter_codes(default_bills)
+            # Fall back to a single synthetic meter when the API omits the list.
+            if not meter_codes:
+                meter_codes = [""]
+
+            for meter_code in meter_codes:
+                bills = dict(shared)
+                bills["account"] = account
+                bills["meter_code"] = meter_code
+
+                if not meter_code:
+                    bills["home_bills"] = default_bills
+                else:
+                    try:
+                        bills["home_bills"] = await self.async_get_home_bills(
+                            customer_code, company_id, begin_date, end_date, meter_code
+                        )
+                    except DeyangWaterAuthError:
+                        raise
+                    except DeyangWaterError as exc:
+                        _LOGGER.debug(
+                            "跳过账单 %s/%s: %s", customer_code, meter_code, exc
+                        )
+                        bills["home_bills"] = default_bills
+
+                results.append(bills)
 
         return results
