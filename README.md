@@ -89,15 +89,17 @@ HACS 只把**最新一个 GitHub Release 的标签名**当作版本号。仓库�
 
 注意：**只打 tag 是不够的，必须发布 Release**（HACS 官方文档原话：Just publishing tags is not enough, you need to publish releases）。
 
-发版步骤：
+本仓库用 GitHub Actions 自动发版，无需手动操作：
 
-1. 确认 `manifest.json` 的 `version` 已更新（例如 `0.3.2`），并且该提交已推送到 `main`
-2. 打开 GitHub 仓库 → Releases → **Draft a new release**
-3. Choose a tag 填 `0.3.2`，点 **Create new tag**（目标分支 `main`）
-4. 标题填 `0.3.2`，正文写这次改了什么，点 **Publish release**
-5. 在 HACS 里点右上角菜单 → **Reload data** 强制刷新（否则要等它自己轮询）
+1. 改 `custom_components/deyang_water/manifest.json` 里的 `version`（例如 `0.3.3`）
+2. 提交并推送到 `main`
+3. `.github/workflows/release.yml` 会自动读取版本号：若该版本的 Release 还不存在，就打 tag 并发布 Release；已存在则跳过
 
-发布后 HACS 就会显示 `0.3.2`；以后每次发版都重复这一遍。
+发布后如果 HACS 没立刻更新，点右上角菜单 → **Reload data** 强制刷新（否则要等它自己轮询）。
+
+首次接入时仓库里还没有任何 Release，需要手动发一次（Releases → Draft a new release，tag 填当前版本号，目标分支 `main`）；之后都走自动流程。
+
+如果 Actions 没有跑：仓库 Settings → Actions → General → Workflow permissions 需选中 **Read and write permissions**。
 
 ## 许可
 

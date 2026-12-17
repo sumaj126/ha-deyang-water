@@ -1,0 +1,50 @@
+name: Release
+
+# HACS shows the tag of the latest GitHub release as the version. Without a
+# published release it falls back to commit tracking and shows a commit hash,
+# so publish a release whenever the manifest version changes.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from manifest
+        id: version
+        run: |
+          version=$(python3 -c "import json;print(json.load(open('custom_components/deyang_water/manifest.json'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "manifest version: $version"
+
+      - name: Skip when the release already exists
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "release $version already exists, nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish release
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          notes=$(git log -1 --pretty=%b | sed '/^$/d')
+          gh release create "$version" \
+            --target main \
+            --title "$version" \
+            --notes "${notes:-Release $version}"
