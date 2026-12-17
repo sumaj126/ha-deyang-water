@@ -123,9 +123,69 @@ class DeyangWaterApi:
         return user_info
 
     async def async_get_accounts(self) -> list[dict[str, Any]]:
-        """Return all water accounts bound to the account."""
-        data = await self._request("GET", ENDPOINT_ACCOUNTS, params={"AssembleType": 2})
-        return data if isinstance(data, list) else []
+        """Return all water accounts bound to the user.
+
+        AssembleType=0 is the raw, complete account list used by the web
+        account-management page and may be paginated ({PageData, TotalCount}).
+        AssembleType=2 is an assembled/summarised list used on the home page
+        that can merge several account numbers into a single entry, hiding
+        additional water meters. Prefer the raw list, then fall back.
+        """
+        # Raw account list (AssembleType=0) is paginated. Fetch every page.
+        all_accounts: list[dict[str, Any]] = []
+        page_index = 0
+        page_size = 100
+        try:
+            while True:
+                data = await self._request(
+                    "GET",
+                    ENDPOINT_ACCOUNTS,
+                    params={
+                        "AssembleType": 0,
+                        "PageIndex": page_index,
+                        "PageSize": page_size,
+                    },
+                )
+                if isinstance(data, list):
+                    all_accounts.extend(d for d in data if isinstance(d, dict))
+                    break
+                if not isinstance(data, dict):
+                    break
+                rows = data.get("PageData") or data.get("Data") or []
+                if not isinstance(rows, list):
+                    break
+                all_accounts.extend(d for d in rows if isinstance(d, dict))
+                total = data.get("TotalCount") or len(all_accounts)
+                try:
+                    if len(all_accounts) >= int(total) or not rows:
+                        break
+                except (TypeError, ValueError):
+                    break
+                page_index += 1
+                if page_index > 50:  # safety guard
+                    break
+        except DeyangWaterError as exc:
+            _LOGGER.debug("原始账户列表失败: %s", exc)
+
+        if all_accounts:
+            _LOGGER.debug("账户列表: 共 %d 个", len(all_accounts))
+            for acc in all_accounts:
+                _LOGGER.debug(
+                    "账户字段=%s CustomerCode尾号=%s",
+                    sorted(acc.keys()),
+                    str(acc.get("CustomerCode") or "")[-4:],
+                )
+            return all_accounts
+
+        # Fall back to the assembled home-page list.
+        try:
+            data = await self._request(
+                "GET", ENDPOINT_ACCOUNTS, params={"AssembleType": 2}
+            )
+        except DeyangWaterError as exc:
+            _LOGGER.debug("组装账户列表失败: %s", exc)
+            return []
+        return [d for d in data if isinstance(d, dict)] if isinstance(data, list) else []
 
     async def async_get_account_detail(self, customer_code: str) -> dict[str, Any]:
         data = await self._request(
@@ -239,6 +299,12 @@ class DeyangWaterApi:
                 _LOGGER.debug("跳过 home_bills (%s): %s", customer_code, exc)
                 default_bills = {}
 
+            _LOGGER.debug(
+                "账单响应字段(尾号%s)=%s MeterCodeList=%s",
+                customer_code[-4:],
+                sorted(default_bills.keys()),
+                default_bills.get("MeterCodeList"),
+            )
             meter_codes = self._meter_codes(default_bills)
             # Fall back to a single synthetic meter when the API omits the list.
             if not meter_codes:
