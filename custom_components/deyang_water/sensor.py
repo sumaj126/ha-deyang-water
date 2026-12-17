@@ -1,0 +1,307 @@
+"""Sensors for Deyang Water."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DEFAULT_NAME, DOMAIN, MANUFACTURER
+from .coordinator import DeyangWaterCoordinator
+
+PARALLEL_UPDATES = 0
+
+
+def _pick(data: Any, keys: tuple[str, ...], default: Any = None) -> Any:
+    """Return the first non-empty value from a dict, including one nested level."""
+    if not isinstance(data, dict):
+        return default
+    for key in keys:
+        value = data.get(key)
+        if value not in (None, "", [], {}):
+            return value
+    for value in data.values():
+        if isinstance(value, dict):
+            nested = _pick(value, keys, None)
+            if nested not in (None, "", [], {}):
+                return nested
+    return default
+
+
+def _number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(str(value).replace(",", "").replace("元", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _date(value: Any) -> str | None:
+    if not value:
+        return None
+    text = str(value).strip()
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%Y年%m月%d日"):
+        try:
+            return datetime.strptime(text[:10] if len(text) > 10 else text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return text[:32]
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up sensors from a config entry."""
+    coordinator: DeyangWaterCoordinator = hass.data[DOMAIN][entry.entry_id]
+    seen: set[str] = set()
+
+    @callback
+    def _add_new() -> None:
+        new: list[SensorEntity] = []
+        for item in coordinator.data or []:
+            account = item.get("account") or {}
+            customer_code = str(account.get("CustomerCode") or "").strip()
+            if not customer_code or customer_code in seen:
+                continue
+            seen.add(customer_code)
+            new.extend(_build_sensors(coordinator, customer_code, account))
+        if new:
+            async_add_entities(new)
+
+    _add_new()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new))
+
+
+def _build_sensors(
+    coordinator: DeyangWaterCoordinator,
+    customer_code: str,
+    account: dict[str, Any],
+) -> list[SensorEntity]:
+    name = str(
+        account.get("CustomerName")
+        or account.get("Name")
+        or account.get("Address")
+        or customer_code
+    )
+    device = DeviceInfo(
+        identifiers={(DOMAIN, customer_code)},
+        name=f"{DEFAULT_NAME} {name}",
+        manufacturer=MANUFACTURER,
+        model="网上营业厅",
+    )
+    common = {
+        "coordinator": coordinator,
+        "customer_code": customer_code,
+        "device": device,
+    }
+    return [
+        BalanceSensor(**common),
+        ArrearsSensor(**common),
+        UsageSensor(**common),
+        BillAmountSensor(**common),
+        ReadDateSensor(**common),
+        LastPaymentSensor(**common),
+        StatusSensor(**common),
+    ]
+
+
+class DeyangWaterSensor(CoordinatorEntity[DeyangWaterCoordinator], SensorEntity):
+    """Base sensor for one water account."""
+
+    _attr_has_entity_name = True
+    _key = "base"
+
+    def __init__(
+        self,
+        coordinator: DeyangWaterCoordinator,
+        customer_code: str,
+        device: DeviceInfo,
+    ) -> None:
+        super().__init__(coordinator)
+        self._customer_code = customer_code
+        self._attr_device_info = device
+        self._attr_unique_id = f"{customer_code}_{self._key}"
+
+    @property
+    def _item(self) -> dict[str, Any]:
+        for item in self.coordinator.data or []:
+            account = item.get("account") or {}
+            if str(account.get("CustomerCode") or "").strip() == self._customer_code:
+                return item
+        return {}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        item = self._item
+        return {
+            "customer_code": self._customer_code,
+            "company_id": (item.get("account") or {}).get("CompanyId"),
+        }
+
+
+class BalanceSensor(DeyangWaterSensor):
+    _key = "balance"
+    _attr_translation_key = "balance"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:cash"
+
+    @property
+    def native_value(self) -> float | None:
+        return _number(_pick(self._item.get("detail"), ("Balance", "AccountBalance", "PrestoreBalance", "PreBalance", "YuE")))
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return "CNY"
+
+
+class ArrearsSensor(DeyangWaterSensor):
+    _key = "arrears"
+    _attr_translation_key = "arrears"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:alert-circle-outline"
+
+    @property
+    def native_value(self) -> float | None:
+        item = self._item
+        value = _pick(item.get("arrears"), ("FullAmount", "Arrearage", "Arrears", "OweAmount", "Amount"))
+        if value is None:
+            value = _pick(item.get("detail"), ("Arrearage", "FullAmount", "Arrears", "OweAmount"))
+        return _number(value)
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return "CNY"
+
+
+class UsageSensor(DeyangWaterSensor):
+    _key = "usage"
+    _attr_translation_key = "usage"
+    _attr_device_class = SensorDeviceClass.WATER
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:water"
+
+    @property
+    def native_value(self) -> float | None:
+        item = self._item
+        bills = item.get("home_bills") or {}
+        value = _pick(
+            bills,
+            (
+                "ConsumedVolume",
+                "WaterAmount",
+                "Usage",
+                "Dosage",
+                "UsedWater",
+                "CurrentWater",
+            ),
+        )
+        if value is None:
+            infos = bills.get("WaterInfos") or []
+            if isinstance(infos, list) and infos:
+                value = _pick(
+                    infos[-1],
+                    ("ConsumedVolume", "WaterAmount", "Usage", "Dosage", "Water"),
+                )
+        return _number(value)
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return "m³"
+
+
+class BillAmountSensor(DeyangWaterSensor):
+    _key = "bill_amount"
+    _attr_translation_key = "bill_amount"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:receipt-text"
+
+    @property
+    def native_value(self) -> float | None:
+        item = self._item
+        bills = item.get("home_bills") or {}
+        value = _pick(
+            bills,
+            ("Amount", "BillAmount", "DefaultAmount", "Money", "PayablePrincipal", "TotalAmount"),
+        )
+        if value is None:
+            infos = bills.get("WaterInfos") or []
+            if isinstance(infos, list) and infos:
+                value = _pick(infos[-1], ("Amount", "DefaultAmount", "Money", "BillAmount"))
+        return _number(value)
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return "CNY"
+
+
+class ReadDateSensor(DeyangWaterSensor):
+    _key = "read_date"
+    _attr_translation_key = "read_date"
+    _attr_icon = "mdi:calendar-clock"
+
+    @property
+    def native_value(self) -> str | None:
+        item = self._item
+        bills = item.get("home_bills") or {}
+        value = _pick(bills, ("NextReadDate", "ReadDate", "BillDate", "Date"))
+        if value is None:
+            infos = bills.get("WaterInfos") or []
+            if isinstance(infos, list) and infos:
+                value = _pick(infos[-1], ("NextReadDate", "ReadDate", "BillDate", "Date"))
+        return _date(value)
+
+
+class LastPaymentSensor(DeyangWaterSensor):
+    _key = "last_payment"
+    _attr_translation_key = "last_payment"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:cash-check"
+
+    @property
+    def native_value(self) -> float | None:
+        payments = self._item.get("payments")
+        if isinstance(payments, list) and payments:
+            return _number(_pick(payments[0], ("Amount", "PayAmount", "Money", "Fee")))
+        if isinstance(payments, dict):
+            rows = payments.get("PageData") or payments.get("Data") or []
+            if isinstance(rows, list) and rows:
+                return _number(_pick(rows[0], ("Amount", "PayAmount", "Money", "Fee")))
+        return None
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return "CNY"
+
+
+class StatusSensor(DeyangWaterSensor):
+    _key = "status"
+    _attr_translation_key = "status"
+    _attr_icon = "mdi:information-outline"
+
+    @property
+    def native_value(self) -> str | None:
+        value = _pick(
+            self._item.get("detail"),
+            ("StatusDisplay", "StatusName", "AccountStatus", "State", "CodeInfo"),
+        )
+        if isinstance(value, dict):
+            value = _pick(value, ("StatusDisplay", "StatusName", "Status"))
+        return str(value) if value is not None else None
