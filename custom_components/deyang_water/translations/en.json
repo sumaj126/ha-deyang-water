@@ -2,6 +2,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Choose a data source",
+        "description": "The PC online hall supports SMS login. The WeChat hall cannot log in automatically, so you have to paste a captured token.",
+        "menu_options": {
+          "pc": "PC online hall (SMS code)",
+          "wechat": "WeChat hall (paste token)"
+        }
+      },
+      "pc": {
         "title": "Phone number",
         "description": "Enter the phone number bound to the online hall. An SMS code will be sent.",
         "data": { "phone": "Phone number" }
@@ -11,19 +19,25 @@
         "description": "Enter the code you just received.",
         "data": { "code": "Code" }
       },
+      "wechat": {
+        "title": "WeChat hall token",
+        "description": "Open the Deyang water hall in WeChat, capture any request to apiservicehall.wegist.cn and copy the value of the token request header. The integration asks for a new token when it expires.",
+        "data": { "token": "token" }
+      },
       "reauth_confirm": {
         "title": "Re-authenticate",
-        "description": "The session expired. Enter a new SMS code.",
-        "data": { "code": "Code" }
+        "description": "The session expired. Enter a new SMS code for the PC hall, or paste a new token for the WeChat hall.",
+        "data": { "code": "Code", "token": "token" }
       }
     },
     "error": {
       "invalid_phone": "Enter an 11-digit phone number",
       "cannot_send_code": "Failed to send code, try again later",
-      "invalid_code": "Invalid or expired code"
+      "invalid_code": "Invalid or expired code",
+      "invalid_token": "The token is invalid or expired, capture a new one"
     },
     "abort": {
-      "already_configured": "This phone number is already configured",
+      "already_configured": "This account is already configured",
       "reauth_successful": "Re-authentication successful"
     }
   },

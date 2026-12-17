@@ -9,17 +9,32 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import DeyangWaterApi
-from .const import CONF_TOKEN, DOMAIN, PLATFORMS
+from .const import (
+    CONF_SOURCE,
+    CONF_TOKEN,
+    DOMAIN,
+    PLATFORMS,
+    SOURCE_WECHAT,
+    WEGIST_CAID,
+)
 from .coordinator import DeyangWaterCoordinator
+from .wegist import WegistApi
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Deyang Water from a config entry."""
-    api = DeyangWaterApi(
-        async_get_clientsession(hass), token=entry.data.get(CONF_TOKEN)
-    )
+    session = async_get_clientsession(hass)
+    if entry.data.get(CONF_SOURCE) == SOURCE_WECHAT:
+        api: DeyangWaterApi | WegistApi = WegistApi(
+            session,
+            token=entry.data.get(CONF_TOKEN, ""),
+            caid=entry.data.get("caid", WEGIST_CAID),
+        )
+    else:
+        api = DeyangWaterApi(session, token=entry.data.get(CONF_TOKEN))
+
     coordinator = DeyangWaterCoordinator(hass, api, entry)
     await coordinator.async_config_entry_first_refresh()
 

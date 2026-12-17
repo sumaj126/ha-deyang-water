@@ -2,6 +2,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "选择数据来源",
+        "description": "PC 网上营业厅支持短信验证码自动登录；微信网厅无法自动登录，需要粘贴从微信里抓到的 token。",
+        "menu_options": {
+          "pc": "PC 网上营业厅（短信验证码登录）",
+          "wechat": "微信网厅（手动填写 token）"
+        }
+      },
+      "pc": {
         "title": "绑定手机号",
         "description": "输入网厅绑定的手机号，集成会发送短信验证码。",
         "data": { "phone": "手机号" }
@@ -11,19 +19,25 @@
         "description": "输入刚收到的验证码完成登录。",
         "data": { "code": "验证码" }
       },
+      "wechat": {
+        "title": "微信网厅 token",
+        "description": "在微信里打开德阳水务网厅，用抓包工具查看任意一条发往 apiservicehall.wegist.cn 的请求，复制请求头 token 的值。token 过期后集成会提示重新填写。",
+        "data": { "token": "token" }
+      },
       "reauth_confirm": {
         "title": "重新登录",
-        "description": "登录态已失效，请输入新的短信验证码。",
-        "data": { "code": "验证码" }
+        "description": "登录态已失效。PC 网厅请输入新的短信验证码；微信网厅请粘贴新的 token。",
+        "data": { "code": "验证码", "token": "token" }
       }
     },
     "error": {
       "invalid_phone": "请输入 11 位手机号",
       "cannot_send_code": "验证码发送失败，请稍后重试",
-      "invalid_code": "验证码错误或已过期"
+      "invalid_code": "验证码错误或已过期",
+      "invalid_token": "token 无效或已过期，请重新抓取"
     },
     "abort": {
-      "already_configured": "该手机号已配置",
+      "already_configured": "该账号已配置",
       "reauth_successful": "重新登录成功"
     }
   },

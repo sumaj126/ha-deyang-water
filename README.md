@@ -1,12 +1,16 @@
 # 德阳自来水 Home Assistant 集成
 
-只读接入德阳市自来水公司网上营业厅（pcwt.deyangwater.com.cn）的账户、水费与账单数据。
+只读接入德阳市自来水公司的两个网上营业厅：
+
+- **PC 网上营业厅**（pcwt.deyangwater.com.cn）：手机号 + 短信验证码自动登录
+- **微信网厅**（servicehall.wegist.cn，wegist 水务 SaaS）：用抓包得到的 token 登录
 
 > 这是非官方集成。接口来自网页前端分析，供水公司可能随时调整，导致集成失效。仅用于查询你本人名下的户号数据，请勿高频请求或用于缴费。
 
 ## 功能
 
-- 通过手机号 + 短信验证码登录，Token 失效时自动发起 reauth
+- 两种数据来源可选：PC 网厅（短信登录）、微信网厅（手动 token）
+- Token 失效时自动发起 reauth（PC 网厅重新发验证码，微信网厅重新填 token）
 - 一个配置条目支持账号下绑定的多个户号，每个户号一个设备
 - 默认每 6 小时刷新，可在集成选项中改为 1–168 小时
 - 传感器：账户余额、当前欠费、本期用水量、本期水费、抄表日期、最近缴费、账户状态
@@ -27,11 +31,27 @@
 
 ## 配置
 
-设置 → 设备与服务 → 添加集成 → 搜索「德阳自来水」。
+设置 → 设备与服务 → 添加集成 → 搜索「德阳自来水」，先选数据来源。
+
+### 方式一：PC 网上营业厅
 
 1. 输入网厅绑定的手机号
 2. 收到短信后输入验证码
 3. 完成后自动创建设备和传感器
+
+### 方式二：微信网厅（抓 token）
+
+微信网厅的短信接口返回「不支持的短信推送」，设密码/重置密码也要短信，因此无法自动登录，只能手动提供 token：
+
+1. 手机安装抓包工具（Android：HttpCanary / 小黄鸟；iPhone：Stream），按提示装好证书
+2. 在微信里打开德阳水务网厅（`servicehall.wegist.cn/html/tab/DY.html?caid=918`），进入「我的 / 户号」页面
+3. 在抓包工具里找到任意一条发往 `apiservicehall.wegist.cn` 的请求，复制**请求头 `token`** 的值
+4. 添加集成时选「微信网厅」，粘贴 token
+
+token 会过期。过期后 HA 会提示重新认证，重新抓一次填进去即可。
+
+> 也可以先用 `tools/wegist_probe.py` 验证 token 是否可用并导出原始字段：
+> `python tools/wegist_probe.py --token "<token>"`
 
 手机号和 Token 只保存在 HA 本地配置中，不会写入此 GitHub 仓库。
 
@@ -49,25 +69,14 @@ logger:
 
 ## 已知限制
 
-- 仅实现短信验证码登录。账号密码登录需要图形验证码，后续版本再评估。
-- Token 有效期未知；过期后 HA 会提示重新输入验证码。
-- 不处理数字人民币、支付宝生活号、微信公众号内的登录态。
+- PC 网厅只返回它自己能看到的水表；另一个只在微信网厅可见的户号必须走微信网厅方式。
+- 微信网厅 token 有效期未知，过期后需要重新抓包。
+- PC 网厅的账号密码登录需要图形验证码（`/api/Captcha/Index` 实测返回 500），未实现。
+- 微信网厅响应为 AES-128-CBC 加密（`encode_data` 双重 base64，key = token 前 16 位，IV = `bbbbbbbbbbbbbbbb`），已按前端 `script/env/env.js` 实现。
 
 ## 隐私
 
 仓库不包含任何真实户号、手机号、姓名、地址、Token 或账单数据。示例和测试数据均为合成数据。HA 的备份文件包含你的本地凭据，请按私密资料对待。
-
-## 推送到 GitHub
-
-当前目录已初始化为本地 Git 仓库并包含一次初始提交：
-
-```bash
-git remote add origin https://github.com/sumaj126/ha-deyang-water.git
-git branch -M main
-git push -u origin main
-```
-
-如果你要我直接推送，需要先提供仅仓库权限的 fine-grained Token（不要发主密码；不慎泄露请立即撤销）。
 
 ## 许可
 

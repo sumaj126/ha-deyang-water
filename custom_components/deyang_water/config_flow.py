@@ -15,15 +15,21 @@ from .api import DeyangWaterApi, DeyangWaterError
 from .const import (
     CONF_PHONE,
     CONF_SCAN_INTERVAL,
+    CONF_SOURCE,
     CONF_TOKEN,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
+    SOURCE_PC,
+    SOURCE_WECHAT,
+    WEGIST_CAID,
 )
+from .wegist import WegistApi, WegistError
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER = vol.Schema({vol.Required(CONF_PHONE): str})
+STEP_PC = vol.Schema({vol.Required(CONF_PHONE): str})
 STEP_CODE = vol.Schema({vol.Required("code"): str})
+STEP_WECHAT = vol.Schema({vol.Required(CONF_TOKEN): str})
 
 
 class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -35,6 +41,8 @@ class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
         self._phone: str = ""
         self._code_sent = False
         self._reauth_entry: ConfigEntry | None = None
+
+    # --- PC hall (SMS login) ---------------------------------------------
 
     async def _async_send_code(self) -> str | None:
         api = DeyangWaterApi(async_get_clientsession(self.hass))
@@ -54,37 +62,91 @@ class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
             return None, str(exc)
         return user_info.get("Token"), None
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    # --- WeChat hall (manual token) --------------------------------------
+
+    async def _async_check_token(self, token: str) -> tuple[int | None, str | None]:
+        """Validate a captured token; return (account count, error)."""
+        api = WegistApi(
+            async_get_clientsession(self.hass), token=token, caid=WEGIST_CAID
+        )
+        try:
+            accounts = await api.async_get_accounts()
+        except WegistError as exc:
+            return None, str(exc)
+        return len(accounts), None
+
+    # --- Steps ------------------------------------------------------------
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Let the user pick which online hall to read from."""
+        return self.async_show_menu(step_id="user", menu_options=["pc", "wechat"])
+
+    async def async_step_pc(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
         if user_input is not None:
             phone = str(user_input[CONF_PHONE]).strip()
             if not phone.isdigit() or len(phone) != 11:
                 return self.async_show_form(
-                    step_id="user", data_schema=STEP_USER, errors={CONF_PHONE: "invalid_phone"}
+                    step_id="pc", data_schema=STEP_PC, errors={CONF_PHONE: "invalid_phone"}
                 )
             self._phone = phone
-            await self.async_set_unique_id(phone)
+            await self.async_set_unique_id(f"{SOURCE_PC}_{phone}")
             self._abort_if_unique_id_configured()
             error = await self._async_send_code()
             if error:
                 return self.async_show_form(
-                    step_id="user", data_schema=STEP_USER, errors={"base": "cannot_send_code"}
+                    step_id="pc", data_schema=STEP_PC, errors={"base": "cannot_send_code"}
                 )
             return await self.async_step_code()
 
-        return self.async_show_form(step_id="user", data_schema=STEP_USER)
+        return self.async_show_form(step_id="pc", data_schema=STEP_PC)
 
-    async def async_step_code(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_code(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             token, error = await self._async_login(str(user_input["code"]).strip())
             if token and not error:
                 return self.async_create_entry(
                     title=f"德阳自来水 {self._phone}",
-                    data={CONF_PHONE: self._phone, CONF_TOKEN: token},
+                    data={
+                        CONF_SOURCE: SOURCE_PC,
+                        CONF_PHONE: self._phone,
+                        CONF_TOKEN: token,
+                    },
                 )
             errors["code"] = "invalid_code"
 
         return self.async_show_form(step_id="code", data_schema=STEP_CODE, errors=errors)
+
+    async def async_step_wechat(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = str(user_input[CONF_TOKEN]).strip()
+            count, error = await self._async_check_token(token)
+            if error is None and count is not None:
+                await self.async_set_unique_id(f"{SOURCE_WECHAT}_{WEGIST_CAID}")
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=f"德阳自来水 微信网厅（{count} 个户号）",
+                    data={
+                        CONF_SOURCE: SOURCE_WECHAT,
+                        CONF_TOKEN: token,
+                        "caid": WEGIST_CAID,
+                    },
+                )
+            _LOGGER.warning("微信网厅 token 校验失败: %s", error)
+            errors["base"] = "invalid_token"
+
+        return self.async_show_form(
+            step_id="wechat", data_schema=STEP_WECHAT, errors=errors
+        )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
         self._reauth_entry = self.hass.config_entries.async_get_entry(
@@ -97,7 +159,29 @@ class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
+        """Re-authenticate. WeChat hall entries only need a fresh token."""
+        entry = self._reauth_entry
         errors: dict[str, str] = {}
+
+        if entry is not None and entry.data.get(CONF_SOURCE) == SOURCE_WECHAT:
+            if user_input is not None:
+                token = str(user_input[CONF_TOKEN]).strip()
+                _, error = await self._async_check_token(token)
+                if error is None:
+                    data = dict(entry.data)
+                    data[CONF_TOKEN] = token
+                    self.hass.config_entries.async_update_entry(entry, data=data)
+                    await self.hass.config_entries.async_reload(entry.entry_id)
+                    return self.async_abort(reason="reauth_successful")
+                errors["base"] = "invalid_token"
+
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                data_schema=STEP_WECHAT,
+                errors=errors,
+                description_placeholders={"source": "微信网厅"},
+            )
+
         if not self._code_sent:
             error = await self._async_send_code()
             if error:
@@ -105,11 +189,11 @@ class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             token, error = await self._async_login(str(user_input["code"]).strip())
-            if token and self._reauth_entry is not None and not error:
-                data = dict(self._reauth_entry.data)
+            if token and entry is not None and not error:
+                data = dict(entry.data)
                 data[CONF_TOKEN] = token
-                self.hass.config_entries.async_update_entry(self._reauth_entry, data=data)
-                await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
+                self.hass.config_entries.async_update_entry(entry, data=data)
+                await self.hass.config_entries.async_reload(entry.entry_id)
                 return self.async_abort(reason="reauth_successful")
             errors["code"] = "invalid_code"
 

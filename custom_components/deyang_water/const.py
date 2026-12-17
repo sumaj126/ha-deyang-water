@@ -27,6 +27,27 @@ CONF_PHONE = "phone"
 CONF_TOKEN = "token"
 CONF_SCAN_INTERVAL = "scan_interval"
 
+# Data source selection
+CONF_SOURCE = "source"
+SOURCE_PC = "pc"
+SOURCE_WECHAT = "wechat"
+
 DEFAULT_SCAN_INTERVAL_HOURS = 6
 
 PLATFORMS = ["sensor"]
+
+# --- WeChat service hall (wegist SaaS) -------------------------------------
+WEGIST_API_BASE = "https://apiservicehall.wegist.cn/index.php/"
+WEGIST_CAID = "918"
+WEGIST_AES_IV = b"bbbbbbbbbbbbbbbb"
+
+WEGIST_HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "X-Requested-With": "XMLHttpRequest",
+    "Referer": "https://servicehall.wegist.cn/",
+}
+
+WEGIST_ENDPOINT_ACCOUNTS = "wap/Customer/query_all_account"
+WEGIST_ENDPOINT_ARREARS = "wap/Customeraccount/query_account_arrearage"
+WEGIST_ENDPOINT_WATER = "wap/Customeraccount/query_waterrecord"
+WEGIST_ENDPOINT_PAYMENTS = "wap/Customeraccount/query_payrecord"
