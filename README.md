@@ -67,6 +67,43 @@ logger:
     custom_components.deyang_water: debug
 ```
 
+## 最近 12 个月用水量柱状图
+
+「本期用水量」传感器带一个 `history_12m` 属性，内含最近 12 个月的用量（接口本身返回约 5 年历史，集成取最后 12 条）：
+
+```yaml
+history_12m:
+  - month: "2026-01"
+    usage: 3.0
+    money: 8.25
+  # ... 共 12 条，按月份升序
+```
+
+用 **ApexCharts Card**（HACS 安装）读这个属性就能画柱状图。把 `sensor.deyang_water_0182740277_usage` 换成你自己的用水量实体 ID：
+
+```yaml
+type: custom:apexcharts-card
+header:
+  show: true
+  title: 用水量（近 12 个月）
+graph_span: 12month
+span:
+  start: month
+series:
+  - entity: sensor.deyang_water_0182740277_usage
+    type: column
+    name: 用水量
+    unit: m³
+    data_generator: |
+      return (entity.attributes.history_12m || []).map(function (r) {
+        return [new Date(r.month + "-01T00:00:00").getTime(), r.usage];
+      });
+```
+
+如果想按自然月对齐（而不是滚动 12 个月），把 `graph_span` 改成 `1year` 并去掉 `span`。
+
+属性会随集成刷新（默认 6 小时）一起更新。不用等 HA 长期统计攒数据——历史月份直接来自网厅接口。
+
 ## 已知限制
 
 - PC 网厅只返回它自己能看到的水表；另一个只在微信网厅可见的户号必须走微信网厅方式。

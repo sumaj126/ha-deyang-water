@@ -330,6 +330,60 @@ class UsageSensor(DeyangWaterSensor):
     def native_unit_of_measurement(self) -> str:
         return "m³"
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the last 12 monthly readings for chart cards.
+
+        The API returns roughly five years of monthly rows but the sensors
+        only surface the latest one. Chart cards such as ApexCharts can read
+        ``history_12m`` and draw a bar chart immediately, without waiting for
+        Home Assistant to accumulate its own statistics.
+        """
+        attrs = super().extra_state_attributes
+        infos = (self._item.get("home_bills") or {}).get("WaterInfos") or []
+        if not isinstance(infos, list):
+            return attrs
+
+        history: list[dict[str, Any]] = []
+        for row in infos[-12:]:
+            if not isinstance(row, dict):
+                continue
+            month = _pick(
+                row,
+                ("Month", "BillDate", "ReadDate", "Date", "抄表时间", "month"),
+            )
+            usage = _number(
+                _pick(
+                    row,
+                    (
+                        "Amount",
+                        "ConsumedVolume",
+                        "WaterAmount",
+                        "Usage",
+                        "Dosage",
+                        "use_water",
+                        "water_amount",
+                        "use_amount",
+                        "water_num",
+                        "consume_water",
+                        "dosage",
+                    ),
+                )
+            )
+            if month in (None, "") or usage is None:
+                continue
+            entry: dict[str, Any] = {"month": str(month), "usage": usage}
+            money = _number(
+                _pick(row, ("Money", "BillAmount", "bill_money", "pay_money"))
+            )
+            if money is not None:
+                entry["money"] = money
+            history.append(entry)
+
+        if history:
+            attrs["history_12m"] = history
+        return attrs
+
 
 class BillAmountSensor(DeyangWaterSensor):
     _key = "bill_amount"
