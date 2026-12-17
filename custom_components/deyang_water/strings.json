@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "绑定手机号",
+        "description": "输入网厅绑定的手机号，集成会发送短信验证码。",
+        "data": { "phone": "手机号" }
+      },
+      "code": {
+        "title": "短信验证码",
+        "description": "输入刚收到的验证码完成登录。",
+        "data": { "code": "验证码" }
+      },
+      "reauth_confirm": {
+        "title": "重新登录",
+        "description": "登录态已失效，请输入新的短信验证码。",
+        "data": { "code": "验证码" }
+      }
+    },
+    "error": {
+      "invalid_phone": "请输入 11 位手机号",
+      "cannot_send_code": "验证码发送失败，请稍后重试",
+      "invalid_code": "验证码错误或已过期"
+    },
+    "abort": {
+      "already_configured": "该手机号已配置",
+      "reauth_successful": "重新登录成功"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "更新间隔",
+        "data": { "scan_interval": "更新间隔（小时）" }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "balance": { "name": "账户余额" },
+      "arrears": { "name": "当前欠费" },
+      "usage": { "name": "本期用水量" },
+      "bill_amount": { "name": "本期水费" },
+      "read_date": { "name": "抄表日期" },
+      "last_payment": { "name": "最近缴费" },
+      "status": { "name": "账户状态" }
+    }
+  }
+}
