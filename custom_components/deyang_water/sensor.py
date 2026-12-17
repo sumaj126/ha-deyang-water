@@ -74,10 +74,12 @@ async def async_setup_entry(
         for item in coordinator.data or []:
             account = item.get("account") or {}
             customer_code = str(account.get("CustomerCode") or "").strip()
-            if not customer_code or customer_code in seen:
+            meter_code = str(item.get("meter_code") or "").strip()
+            key = (customer_code, meter_code)
+            if not customer_code or key in seen:
                 continue
-            seen.add(customer_code)
-            new.extend(_build_sensors(coordinator, customer_code, account))
+            seen.add(key)
+            new.extend(_build_sensors(coordinator, customer_code, meter_code, account))
         if new:
             async_add_entities(new)
 
@@ -88,6 +90,7 @@ async def async_setup_entry(
 def _build_sensors(
     coordinator: DeyangWaterCoordinator,
     customer_code: str,
+    meter_code: str,
     account: dict[str, Any],
 ) -> list[SensorEntity]:
     name = str(
@@ -96,15 +99,21 @@ def _build_sensors(
         or account.get("Address")
         or customer_code
     )
+    # One device per water meter; append the meter code when available.
+    device_key = f"{customer_code}_{meter_code}" if meter_code else customer_code
+    device_name = f"{DEFAULT_NAME} {name}"
+    if meter_code:
+        device_name = f"{device_name} {meter_code}"
     device = DeviceInfo(
-        identifiers={(DOMAIN, customer_code)},
-        name=f"{DEFAULT_NAME} {name}",
+        identifiers={(DOMAIN, device_key)},
+        name=device_name,
         manufacturer=MANUFACTURER,
         model="网上营业厅",
     )
     common = {
         "coordinator": coordinator,
         "customer_code": customer_code,
+        "meter_code": meter_code,
         "device": device,
     }
     return [
@@ -128,18 +137,24 @@ class DeyangWaterSensor(CoordinatorEntity[DeyangWaterCoordinator], SensorEntity)
         self,
         coordinator: DeyangWaterCoordinator,
         customer_code: str,
+        meter_code: str,
         device: DeviceInfo,
     ) -> None:
         super().__init__(coordinator)
         self._customer_code = customer_code
+        self._meter_code = meter_code
         self._attr_device_info = device
-        self._attr_unique_id = f"{customer_code}_{self._key}"
+        suffix = f"_{meter_code}" if meter_code else ""
+        self._attr_unique_id = f"{customer_code}{suffix}_{self._key}"
 
     @property
     def _item(self) -> dict[str, Any]:
         for item in self.coordinator.data or []:
             account = item.get("account") or {}
-            if str(account.get("CustomerCode") or "").strip() == self._customer_code:
+            if (
+                str(account.get("CustomerCode") or "").strip() == self._customer_code
+                and str(item.get("meter_code") or "").strip() == self._meter_code
+            ):
                 return item
         return {}
 
@@ -148,6 +163,7 @@ class DeyangWaterSensor(CoordinatorEntity[DeyangWaterCoordinator], SensorEntity)
         item = self._item
         return {
             "customer_code": self._customer_code,
+            "meter_code": self._meter_code,
             "company_id": (item.get("account") or {}).get("CompanyId"),
         }
 
@@ -178,9 +194,15 @@ class ArrearsSensor(DeyangWaterSensor):
     @property
     def native_value(self) -> float | None:
         item = self._item
-        value = _pick(item.get("arrears"), ("FullAmount", "Arrearage", "Arrears", "OweAmount", "Amount"))
+        value = _pick(
+            item.get("arrears"),
+            ("FullAmount", "Arrearage", "Arrears", "OweAmount", "Amount"),
+        )
         if value is None:
-            value = _pick(item.get("detail"), ("Arrearage", "FullAmount", "Arrears", "OweAmount"))
+            value = _pick(
+                item.get("detail"),
+                ("ArrearMoney", "DueMoney", "Arrearage", "FullAmount", "Arrears", "OweAmount"),
+            )
         return _number(value)
 
     @property
@@ -200,24 +222,18 @@ class UsageSensor(DeyangWaterSensor):
     def native_value(self) -> float | None:
         item = self._item
         bills = item.get("home_bills") or {}
+        infos = bills.get("WaterInfos") or []
+        if isinstance(infos, list) and infos:
+            value = _pick(
+                infos[-1],
+                ("Amount", "ConsumedVolume", "WaterAmount", "Usage", "Dosage"),
+            )
+            if value is not None:
+                return _number(value)
         value = _pick(
             bills,
-            (
-                "ConsumedVolume",
-                "WaterAmount",
-                "Usage",
-                "Dosage",
-                "UsedWater",
-                "CurrentWater",
-            ),
+            ("ConsumedVolume", "WaterAmount", "Usage", "Dosage", "UsedWater", "CurrentWater"),
         )
-        if value is None:
-            infos = bills.get("WaterInfos") or []
-            if isinstance(infos, list) and infos:
-                value = _pick(
-                    infos[-1],
-                    ("ConsumedVolume", "WaterAmount", "Usage", "Dosage", "Water"),
-                )
         return _number(value)
 
     @property
@@ -236,14 +252,15 @@ class BillAmountSensor(DeyangWaterSensor):
     def native_value(self) -> float | None:
         item = self._item
         bills = item.get("home_bills") or {}
+        infos = bills.get("WaterInfos") or []
+        if isinstance(infos, list) and infos:
+            value = _pick(infos[-1], ("Money", "BillAmount", "DefaultAmount", "PayablePrincipal"))
+            if value is not None:
+                return _number(value)
         value = _pick(
             bills,
-            ("Amount", "BillAmount", "DefaultAmount", "Money", "PayablePrincipal", "TotalAmount"),
+            ("Money", "BillAmount", "DefaultAmount", "PayablePrincipal", "TotalAmount"),
         )
-        if value is None:
-            infos = bills.get("WaterInfos") or []
-            if isinstance(infos, list) and infos:
-                value = _pick(infos[-1], ("Amount", "DefaultAmount", "Money", "BillAmount"))
         return _number(value)
 
     @property
@@ -259,12 +276,15 @@ class ReadDateSensor(DeyangWaterSensor):
     @property
     def native_value(self) -> str | None:
         item = self._item
+        value = _pick(item.get("detail"), ("ReadCycle", "抄表时间"))
+        if value is not None:
+            return _date(value)
         bills = item.get("home_bills") or {}
         value = _pick(bills, ("NextReadDate", "ReadDate", "BillDate", "Date"))
         if value is None:
             infos = bills.get("WaterInfos") or []
             if isinstance(infos, list) and infos:
-                value = _pick(infos[-1], ("NextReadDate", "ReadDate", "BillDate", "Date"))
+                value = _pick(infos[-1], ("Month", "NextReadDate", "ReadDate", "BillDate", "Date"))
         return _date(value)
 
 
