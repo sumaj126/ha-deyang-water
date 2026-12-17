@@ -32,6 +32,13 @@ STEP_CODE = vol.Schema({vol.Required("code"): str})
 STEP_WECHAT = vol.Schema({vol.Required(CONF_TOKEN): str})
 
 
+def _mask_phone(phone: str) -> str:
+    """Mask the middle digits so the entry title does not expose the number."""
+    if len(phone) == 11:
+        return f"{phone[:3]}****{phone[-4:]}"
+    return phone
+
+
 class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Deyang Water."""
 
@@ -112,7 +119,7 @@ class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
             token, error = await self._async_login(str(user_input["code"]).strip())
             if token and not error:
                 return self.async_create_entry(
-                    title=f"德阳自来水 {self._phone}",
+                    title=f"德阳自来水 {_mask_phone(self._phone)}",
                     data={
                         CONF_SOURCE: SOURCE_PC,
                         CONF_PHONE: self._phone,

@@ -36,6 +36,15 @@ DEFAULT_SCAN_INTERVAL_HOURS = 6
 
 PLATFORMS = ["sensor"]
 
+
+def device_key(customer_code: str, meter_code: str) -> str:
+    """Stable device identifier for one water meter of one account.
+
+    Kept free of personal data: the identifier only carries the account and
+    meter numbers, never the account holder name or address.
+    """
+    return f"{customer_code}_{meter_code}" if meter_code else customer_code
+
 # --- WeChat service hall (wegist SaaS) -------------------------------------
 WEGIST_API_BASE = "https://apiservicehall.wegist.cn/index.php/"
 WEGIST_CAID = "918"

@@ -16,7 +16,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DEFAULT_NAME, DOMAIN, MANUFACTURER
+from .const import (
+    DEFAULT_NAME,
+    DOMAIN,
+    MANUFACTURER,
+    device_key as device_key_for,
+)
 from .coordinator import DeyangWaterCoordinator
 
 PARALLEL_UPDATES = 0
@@ -102,17 +107,10 @@ def _build_sensors(
     account: dict[str, Any],
     source: str = "pc",
 ) -> list[SensorEntity]:
-    name = str(
-        account.get("CustomerName")
-        or account.get("Name")
-        or account.get("Address")
-        or customer_code
-    )
-    # One device per water meter; append the meter code when available.
-    device_key = f"{customer_code}_{meter_code}" if meter_code else customer_code
-    device_name = f"{DEFAULT_NAME} {name}"
-    if meter_code:
-        device_name = f"{device_name} {meter_code}"
+    # Device names stay free of personal data: only the meter number (or the
+    # account number when the API does not expose a meter) is shown.
+    device_key = device_key_for(customer_code, meter_code)
+    device_name = f"{DEFAULT_NAME} {meter_code or customer_code}"
     device = DeviceInfo(
         identifiers={(DOMAIN, device_key)},
         name=device_name,
