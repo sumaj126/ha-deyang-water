@@ -85,7 +85,19 @@ logger:
 
 ## HACS 版本号显示为提交哈希
 
-HACS 显示的是 git 引用：仓库没有 Release 时只能显示提交哈希（例如 `b93aa91`）。要让它显示 `0.3.2`，在 GitHub 仓库页面 → Releases → Draft a new release，标签填 `0.3.2`，发布即可。
+HACS 只把**最新一个 GitHub Release 的标签名**当作版本号。仓库没有已发布的 Release 时，它会退回"提交跟踪模式"，显示最新提交哈希的前 7 位（例如 `b93aa91`），这与 `manifest.json` 里写的版本号无关。
+
+注意：**只打 tag 是不够的，必须发布 Release**（HACS 官方文档原话：Just publishing tags is not enough, you need to publish releases）。
+
+发版步骤：
+
+1. 确认 `manifest.json` 的 `version` 已更新（例如 `0.3.2`），并且该提交已推送到 `main`
+2. 打开 GitHub 仓库 → Releases → **Draft a new release**
+3. Choose a tag 填 `0.3.2`，点 **Create new tag**（目标分支 `main`）
+4. 标题填 `0.3.2`，正文写这次改了什么，点 **Publish release**
+5. 在 HACS 里点右上角菜单 → **Reload data** 强制刷新（否则要等它自己轮询）
+
+发布后 HACS 就会显示 `0.3.2`；以后每次发版都重复这一遍。
 
 ## 许可
 
