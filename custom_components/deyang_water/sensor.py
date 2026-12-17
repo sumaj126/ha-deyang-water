@@ -173,12 +173,34 @@ class DeyangWaterSensor(CoordinatorEntity[DeyangWaterCoordinator], SensorEntity)
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         item = self._item
-        return {
+        attrs: dict[str, Any] = {
             "customer_code": self._customer_code,
             "meter_code": self._meter_code,
             "source": self._source,
             "company_id": (item.get("account") or {}).get("CompanyId"),
         }
+
+        # Latest bill row: month, meter readings, late fee, paid flag.
+        infos = (item.get("home_bills") or {}).get("WaterInfos") or []
+        if isinstance(infos, list) and infos and isinstance(infos[-1], dict):
+            latest = infos[-1]
+            for src, dst in (
+                ("Month", "billing_month"),
+                ("BeginScale", "meter_read_begin"),
+                ("EndScale", "meter_read_end"),
+                ("LateFee", "late_fee"),
+                ("IsPay", "is_paid"),
+            ):
+                if latest.get(src) not in (None, ""):
+                    attrs[dst] = latest.get(src)
+
+        payments = item.get("payments")
+        if isinstance(payments, list) and payments and isinstance(payments[0], dict):
+            for src, dst in (("PayDate", "last_payment_date"), ("PayType", "last_payment_type")):
+                if payments[0].get(src) not in (None, ""):
+                    attrs[dst] = payments[0].get(src)
+
+        return attrs
 
 
 class BalanceSensor(DeyangWaterSensor):

@@ -73,6 +73,7 @@ logger:
 - 微信网厅 token 有效期未知，过期后需要重新抓包。
 - PC 网厅的账号密码登录需要图形验证码（`/api/Captcha/Index` 实测返回 500），未实现。
 - 微信网厅响应为 AES-128-CBC 加密（`encode_data` 双重 base64，key = token 前 16 位，IV = `bbbbbbbbbbbbbbbb`），已按前端 `script/env/env.js` 实现。
+- 微信网厅的「账户状态」直接取 `accountinfo[].status`，该字段可能为空字符串，此时传感器显示 `unknown`。
 
 ## 隐私
 

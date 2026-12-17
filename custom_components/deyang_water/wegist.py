@@ -113,6 +113,98 @@ def _rows(data: Any) -> list[dict[str, Any]]:
     return []
 
 
+# --- Normalisation to the PC hall field names -----------------------------
+# Verified against a live token on 2026-12-17:
+#   query_all_account      -> accountinfo[]: customer_code, name, address,
+#                             companyid, companyname, status
+#   query_account_arrearage-> Money (arrears), PrepayAmt (prepaid balance),
+#                             LateFee, Cnt, Infos
+#   query_waterrecord      -> [{month, allMoney, allAmount, infos[]}], newest
+#                             month first; infos[]: MeterCode, BeginScale,
+#                             EndScale, Amount, Money, LateFee, IsPay
+#   query_payrecord        -> [{meterCode, money, chargedate, paytype}]
+
+
+def _month_label(month: Any) -> str | None:
+    """Turn ``202612`` into ``2026-12``."""
+    text = str(month or "").strip()
+    if len(text) == 6 and text.isdigit():
+        return f"{text[:4]}-{text[4:]}"
+    return text or None
+
+
+def _normalize_account(raw: dict[str, Any], customer_code: str) -> dict[str, Any]:
+    return {
+        "CustomerCode": customer_code,
+        "CustomerName": raw.get("name") or raw.get("customer_name"),
+        "Address": raw.get("address"),
+        "CompanyId": raw.get("companyid") or raw.get("company_id"),
+        "CompanyName": raw.get("companyname"),
+        "StatusDisplay": raw.get("status") or None,
+    }
+
+
+def _normalize_arrears(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        "ArrearMoney": raw.get("Money"),
+        "PrepayAmt": raw.get("PrepayAmt"),
+        "LateFee": raw.get("LateFee"),
+        "Cnt": raw.get("Cnt"),
+        "Infos": raw.get("Infos"),
+        "real_money": raw.get("real_money"),
+    }
+
+
+def _normalize_water(raw: Any) -> list[dict[str, Any]]:
+    """Flatten monthly records into bill rows, oldest first.
+
+    The API returns the newest month first; sensors read the last row, so the
+    order is reversed here.
+    """
+    rows: list[dict[str, Any]] = []
+    for month_entry in _rows(raw):
+        month = month_entry.get("month")
+        for info in _rows(month_entry.get("infos")):
+            rows.append(
+                {
+                    "Month": _month_label(month),
+                    "Amount": info.get("Amount"),
+                    "Money": info.get("Money"),
+                    "LateFee": info.get("LateFee"),
+                    "MeterCode": info.get("MeterCode"),
+                    "BeginScale": info.get("BeginScale"),
+                    "EndScale": info.get("EndScale"),
+                    "IsPay": info.get("IsPay"),
+                    "BillingTime": info.get("BillingTime") or None,
+                }
+            )
+    rows.reverse()
+    return rows
+
+
+def _normalize_payments(raw: Any) -> list[dict[str, Any]]:
+    return [
+        {
+            "Amount": row.get("money"),
+            "PayDate": row.get("chargedate"),
+            "PayType": row.get("paytype"),
+            "MeterCode": row.get("meterCode"),
+        }
+        for row in _rows(raw)
+    ]
+
+
+def _meter_codes(rows: list[dict[str, Any]], fallback: str) -> list[str]:
+    codes: list[str] = []
+    for row in rows:
+        code = str(row.get("MeterCode") or "").strip()
+        if code and code not in codes:
+            codes.append(code)
+    return codes or [fallback]
+
+
 class WegistApi:
     """Small async client for the WeChat service hall."""
 
@@ -212,9 +304,9 @@ class WegistApi:
     async def async_fetch_all(self) -> list[dict[str, Any]]:
         """Fetch every account, shaped like the PC hall payload.
 
-        The sensor layer only understands the PC hall field names, so raw
-        WeChat hall payloads are kept under ``raw_*`` keys while a normalised
-        copy is exposed through the usual keys.
+        The sensor layer only understands the PC hall field names, so the
+        WeChat payloads are normalised here (raw copies stay under ``raw_*``
+        keys for debugging). One item is produced per water meter.
         """
         accounts = await self.async_get_accounts()
         results: list[dict[str, Any]] = []
@@ -225,51 +317,63 @@ class WegistApi:
             ).strip()
             if not customer_code:
                 continue
-            company_id = _first(account, ("company_id", "companyId", "CompanyId"))
+            company_id = _first(account, ("companyid", "company_id", "companyId"))
 
-            item: dict[str, Any] = {
-                "source": "wechat",
-                "meter_code": "",
-                "account": {
-                    "CustomerCode": customer_code,
-                    "CustomerName": _first(
-                        account,
-                        ("customer_name", "customerName", "CustomerName", "name"),
-                        customer_code,
-                    ),
-                    "CompanyId": company_id,
-                    "Address": _first(account, ("address", "Address", "addr")),
-                },
-                "detail": account,
-                "raw_account": account,
-            }
-
+            raw: dict[str, Any] = {}
             for key, call in (
                 ("arrears", self.async_get_arrears),
                 ("water", self.async_get_water_records),
                 ("payments", self.async_get_payments),
             ):
                 try:
-                    value = await call(customer_code, company_id)
+                    raw[key] = await call(customer_code, company_id)
                 except WegistAuthError:
                     raise
                 except WegistError as exc:
                     _LOGGER.debug("跳过 %s (%s): %s", key, customer_code[-4:], exc)
-                    value = None
-                item[f"raw_{key}"] = value
-                if key == "arrears":
-                    item["arrears"] = value
-                elif key == "payments":
-                    item["payments"] = _rows(value)
-                else:
-                    item["home_bills"] = {"WaterInfos": _rows(value)}
+                    raw[key] = None
+
+            account_norm = _normalize_account(account, customer_code)
+            arrears_norm = _normalize_arrears(raw["arrears"])
+            water_rows = _normalize_water(raw["water"])
+            payment_rows = _normalize_payments(raw["payments"])
+
+            # Account-level values shared by every meter of this account.
+            detail = dict(account_norm)
+            detail["Balance"] = arrears_norm.get("PrepayAmt")
+            detail["ArrearMoney"] = arrears_norm.get("ArrearMoney")
 
             _LOGGER.debug(
-                "微信网厅 %s: 欠费字段=%s 用水字段=%s",
+                "微信网厅 %s: 欠费=%s 余额=%s 用水行数=%d 缴费=%d",
                 customer_code[-4:],
-                sorted(item["raw_arrears"].keys()) if isinstance(item["raw_arrears"], dict) else type(item["raw_arrears"]).__name__,
-                sorted(item["raw_water"].keys()) if isinstance(item["raw_water"], dict) else type(item["raw_water"]).__name__,
+                arrears_norm.get("ArrearMoney"),
+                arrears_norm.get("PrepayAmt"),
+                len(water_rows),
+                len(payment_rows),
             )
-            results.append(item)
+
+            for meter_code in _meter_codes(water_rows, customer_code):
+                rows = [r for r in water_rows if str(r.get("MeterCode")) == meter_code]
+                payments = [
+                    p
+                    for p in payment_rows
+                    if str(p.get("MeterCode") or "") in (meter_code, "")
+                ] or payment_rows
+
+                results.append(
+                    {
+                        "source": "wechat",
+                        "meter_code": meter_code,
+                        "account": account_norm,
+                        "detail": detail,
+                        "arrears": arrears_norm,
+                        "payments": payments,
+                        "home_bills": {"WaterInfos": rows},
+                        "raw_account": account,
+                        "raw_arrears": raw["arrears"],
+                        "raw_water": raw["water"],
+                        "raw_payments": raw["payments"],
+                    }
+                )
 
         return results
