@@ -211,19 +211,17 @@ class DeyangWaterConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-        return DeyangWaterOptionsFlow(config_entry)
+        return DeyangWaterOptionsFlow()
 
 
 class DeyangWaterOptionsFlow(OptionsFlow):
     """Options flow for update interval."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self.config_entry = config_entry
-
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            return self.async_create_entry(data=user_input)
 
+        # config_entry 由 HA 框架在 step 内注入，不能在 __init__ 里访问。
         current = self.config_entry.options.get(
             CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_HOURS
         )
@@ -232,7 +230,7 @@ class DeyangWaterOptionsFlow(OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_SCAN_INTERVAL, default=current): vol.All(
-                        vol.Coerce(int), vol.Range(min=1, max=168)
+                        vol.Coerce(int), vol.Range(min=1, max=8760)
                     )
                 }
             ),

@@ -32,7 +32,10 @@ CONF_SOURCE = "source"
 SOURCE_PC = "pc"
 SOURCE_WECHAT = "wechat"
 
-DEFAULT_SCAN_INTERVAL_HOURS = 6
+# 用水量每月才变化一次：拉长刷新间隔，避免 token 在两次刷新之间过期后
+# 每几小时就弹一次「需要重新认证」。到点刷新时 token 多半已过期，
+# 届时弹一次重新认证、用户粘贴新 token 即可刷新数据。
+DEFAULT_SCAN_INTERVAL_HOURS = 720  # 30 天
 
 PLATFORMS = ["sensor"]
 

@@ -36,11 +36,25 @@ class DeyangWaterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         )
         self.api = api
         self.entry = entry
+        # 首次刷新（配置完成 / 手动重新加载 / HA 重启）遇到 token 过期才弹
+        # 重新认证；定时刷新则静默跳过并保留旧数据，避免每几小时弹一次告警。
+        self._strict_auth = True
+
+    async def async_config_entry_first_refresh(self) -> None:
+        """首次刷新用严格模式：token 过期时触发重新认证弹窗。"""
+        self._strict_auth = True
+        try:
+            await super().async_config_entry_first_refresh()
+        finally:
+            self._strict_auth = False
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
         try:
             return await self.api.async_fetch_all()
         except (DeyangWaterAuthError, WegistAuthError) as exc:
-            raise ConfigEntryAuthFailed(str(exc)) from exc
+            if self._strict_auth:
+                raise ConfigEntryAuthFailed(str(exc)) from exc
+            _LOGGER.debug("token 已过期，跳过本次定时刷新并保留上次数据: %s", exc)
+            return self.data if self.data is not None else []
         except (DeyangWaterError, WegistError) as exc:
             raise UpdateFailed(str(exc)) from exc
