@@ -48,7 +48,39 @@
 3. 在抓包工具里找到任意一条发往 `apiservicehall.wegist.cn` 的请求，复制**请求头 `token`** 的值
 4. 添加集成时选「微信网厅」，粘贴 token
 
-token 会过期。过期后 HA 会提示重新认证，重新抓一次填进去即可。
+token 会过期（实测约 3 小时）。过期后 HA 会提示重新认证。不想每次都进 HA 界面重新认证的话，用下面的 **webhook 一键推送**。
+
+### 手机一键推送 token（推荐）
+
+集成注册了一个 webhook，手机抓到新 token 后直接推给 HA，集成会自动校验、保存并刷新数据，**不用再进 HA 界面操作**。
+
+Webhook 地址：
+
+```
+https://<你的HA外部地址>/api/webhook/deyang_water_push_token
+```
+
+请求方式：`POST`，请求体（JSON）：
+
+```json
+{"token": "这里填抓到的token"}
+```
+
+也支持 `POST` 纯文本 token，或 `GET https://<HA地址>/api/webhook/deyang_water_push_token?token=xxx`。集成会先调用网厅接口校验 token，通过才保存；失败返回 `401`，没配置微信网厅条目返回 `404`，成功返回 `{"ok": true, "accounts": 2}`。
+
+前提条件：手机要能从外网访问到你的 HA（Nabu Casa、反向代理或 VPN 均可）。webhook 地址本身相当于密码，**不要外传**。
+
+**iPhone（快捷指令 App）**
+
+1. 新建快捷指令，添加动作「获取剪贴板」→「获取 URL 内容」
+2. URL 填上面的 webhook 地址，方法选 `POST`，请求体选「JSON」，内容 `{"token": "<剪贴板内容>"}`
+3. 以后抓到 token 先复制到剪贴板，点一下这个快捷指令即可
+
+**Android（Tasker + HTTP 请求，或任意支持自定义请求的 App）**
+
+1. 新建一个任务，添加「HTTP 请求」动作
+2. 方法 `POST`，URL 填 webhook 地址，Body 类型 `JSON`，内容 `{"token": "抓到的token"}`
+3. 在桌面放个快捷方式，抓到新 token 后点一下；也可配合自动复制 token 实现全自动
 
 > 也可以先用 `tools/wegist_probe.py` 验证 token 是否可用并导出原始字段：
 > `python tools/wegist_probe.py --token "<token>"`
