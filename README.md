@@ -79,28 +79,51 @@ history_12m:
   # ... 共 12 条，按月份升序
 ```
 
-用 **ApexCharts Card**（HACS 安装）读这个属性就能画柱状图。把 `sensor.deyang_water_0182740277_usage` 换成你自己的用水量实体 ID：
+用 **ApexCharts Card**（HACS 安装）读这个属性就能画柱状图。注意 `month` 是**账单月**，比实际用水月晚一个月（12 月账单 = 11 月用水），所以 `data_generator` 里要用 `setMonth(getMonth()-1)` 把柱子前移到实际用水月；同时 `span` 窗口也要前移，否则最后一根柱子会落在窗口外：
 
 ```yaml
 type: custom:apexcharts-card
-header:
-  show: true
-  title: 用水量（近 12 个月）
+apex_config:
+  chart:
+    height: 260
+    width: 100%
+    animations:
+      enabled: false
+  xaxis:
+    labels:
+      format: yy/MM
 graph_span: 12month
 span:
-  start: month
+  end: month
+  offset: -1month
+header:
+  show: true
+  show_states: true
+  title: 用水量（近 12 个月）
 series:
-  - entity: sensor.deyang_water_0182740277_usage
+  - entity: sensor.<你的用水量实体 ID>
     type: column
     name: 用水量
     unit: m³
+    color: '#2196F3'
     data_generator: |
       return (entity.attributes.history_12m || []).map(function (r) {
-        return [new Date(r.month + "-01T00:00:00").getTime(), r.usage];
+        var d = new Date(r.month + "-01T00:00:00");
+        d.setMonth(d.getMonth() - 1);
+        return [d.getTime(), r.usage];
       });
 ```
 
-如果想按自然月对齐（而不是滚动 12 个月），把 `graph_span` 改成 `1year` 并去掉 `span`。
+**实体 ID 怎么找**：设置 → 设备与服务 → 实体，或开发者工具 → 状态，搜「本期用水量」。实体 ID 是**设备名的拼音 slug**（形如 `sensor.de_yang_zi_lai_shui_..._current_usage`），不是 `deyang_water` 前缀；以开发者工具 → 状态里看到的为准。
+
+如果有两块水表，复制一个 `series` 条目、换实体 ID 并取对比明显的颜色即可（例如 `#2196F3` 蓝 / `#FF9800` 橙）。
+
+**apexcharts-card 窗口配置要点**（踩过的坑）：
+
+- `offset` 是 `span` 的**子选项**，写在顶层会报配置错误；值必须带符号和单位（如 `-1month`）。
+- `span.end` / `span.start` 只接受时间单位（`minute` / `hour` / `day` / `week` / `month` / `year` / `isoWeek`），二选一，**不接受 `now`**。这里用 `end: month` + `offset: -1month`，让 12 个月窗口以上一个整月为终点往前推。
+- 不写 `span` 时窗口默认以「现在」为终点往前推 `graph_span`（例如 `graph_span: 360d` 的用电图就不需要 span）。
+- 别用 `span.start: month`：那会让窗口从本月往**后**排 12 个月（全是未来），数据被挤到边缘。
 
 属性会随集成刷新（默认 6 小时）一起更新。不用等 HA 长期统计攒数据——历史月份直接来自网厅接口。
 
