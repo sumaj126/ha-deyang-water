@@ -3,10 +3,11 @@
   "name": "德阳自来水 Deyang Water",
   "codeowners": ["@sumaj126"],
   "config_flow": true,
+  "dependencies": ["webhook"],
   "documentation": "https://github.com/sumaj126/ha-deyang-water",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/sumaj126/ha-deyang-water/issues",
   "requirements": ["cryptography>=41.0.0"],
-  "version": "0.4.0"
+  "version": "0.5.0"
 }
