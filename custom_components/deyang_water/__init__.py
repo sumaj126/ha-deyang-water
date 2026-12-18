@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
+from aiohttp import web
+from homeassistant.components import webhook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -17,13 +20,78 @@ from .const import (
     DOMAIN,
     PLATFORMS,
     SOURCE_WECHAT,
+    WEBHOOK_ID,
     WEGIST_CAID,
     device_key,
 )
 from .coordinator import DeyangWaterCoordinator
-from .wegist import WegistApi
+from .wegist import WegistApi, WegistError
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+    """Register the webhook used to push a fresh WeChat hall token."""
+    webhook.async_register(
+        hass, DOMAIN, "Push WeChat token", WEBHOOK_ID, _async_handle_token_webhook
+    )
+    return True
+
+
+async def _async_handle_token_webhook(
+    hass: HomeAssistant, webhook_id: str, request: web.Request
+) -> web.Response:
+    """Validate a pushed token and store it on the WeChat config entry.
+
+    The webhook id itself is the shared secret (standard HA webhook model).
+    A token is only accepted after a live call to the WeChat hall succeeds,
+    so a stray or forged request cannot poison the stored credential.
+    """
+    token = ""
+    if request.method == "POST":
+        try:
+            payload = await request.json()
+            if isinstance(payload, dict):
+                token = str(payload.get(CONF_TOKEN) or "").strip()
+        except (ValueError, json.JSONDecodeError):
+            token = ""
+        if not token:
+            token = (await request.text()).strip()
+    if not token:
+        token = str(request.query.get(CONF_TOKEN) or "").strip()
+    token = token.strip().strip('"').strip("'")
+
+    if not token:
+        return web.Response(status=400, text="missing token")
+
+    entry = next(
+        (
+            item
+            for item in hass.config_entries.async_entries(DOMAIN)
+            if item.data.get(CONF_SOURCE) == SOURCE_WECHAT
+        ),
+        None,
+    )
+    if entry is None:
+        return web.Response(status=404, text="no WeChat hall entry configured")
+
+    api = WegistApi(
+        async_get_clientsession(hass),
+        token=token,
+        caid=entry.data.get("caid", WEGIST_CAID),
+    )
+    try:
+        accounts = await api.async_get_accounts()
+    except WegistError as exc:
+        _LOGGER.warning("推送的微信网厅 token 校验失败: %s", exc)
+        return web.Response(status=401, text=f"invalid token: {exc}")
+
+    data = dict(entry.data)
+    data[CONF_TOKEN] = token
+    hass.config_entries.async_update_entry(entry, data=data)
+    # The entry's update listener reloads it with the new token.
+    _LOGGER.info("微信网厅 token 已通过 webhook 更新，户号数=%d", len(accounts))
+    return web.json_response({"ok": True, "accounts": len(accounts)})
 
 
 def _valid_identifiers(items: list[dict[str, Any]]) -> set[tuple[str, str]]:
