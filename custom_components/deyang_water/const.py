@@ -36,6 +36,9 @@ DEFAULT_SCAN_INTERVAL_HOURS = 6
 
 PLATFORMS = ["sensor"]
 
+# Webhook endpoint for pushing a fresh WeChat hall token from a phone.
+WEBHOOK_ID = "deyang_water_push_token"
+
 
 def device_key(customer_code: str, meter_code: str) -> str:
     """Stable device identifier for one water meter of one account.
